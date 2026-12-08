@@ -12,6 +12,8 @@ import cockpit from 'cockpit';
 import {
     FALLBACK_HOST_KEY_PATHS,
     HostPublicKey,
+    SshdHostKeySettings,
+    isHostKeyOffered,
     knownHostsLine,
     parseHostPublicKey,
     parseSshdHostKeySettings,
@@ -35,7 +37,7 @@ export interface ServerHostKeys {
     loading: boolean;
 }
 
-async function readSshdHostKeySettings() {
+async function readSshdHostKeySettings(): Promise<SshdHostKeySettings & { fromSshdConfiguration: boolean }> {
     try {
         const output = await cockpit.spawn(["/bin/sh", "-c", 'PATH="$PATH:/usr/sbin:/sbin"; exec sshd -T'],
                                            { superuser: "try", err: "ignore" });
@@ -45,28 +47,39 @@ async function readSshdHostKeySettings() {
     } catch {
         // Falls back to the default key paths and port below.
     }
-    return { hostKeyPaths: FALLBACK_HOST_KEY_PATHS, ports: [], fromSshdConfiguration: false };
+    return { hostKeyPaths: FALLBACK_HOST_KEY_PATHS, ports: [], hostKeyAlgorithms: [], fromSshdConfiguration: false };
 }
 
-async function readServerHostKey(privateKeyPath: string): Promise<ServerHostKey | null> {
-    const publicKeyPath = privateKeyPath + ".pub";
+async function readPublicKeyFile(publicKeyPath: string): Promise<string> {
     const file = cockpit.file(publicKeyPath);
     try {
-        const key = parseHostPublicKey((await file.read()) || "");
-        if (!key)
-            return null;
-        const fingerprint = await cockpit.spawn(["ssh-keygen", "-lf", publicKeyPath], { err: "ignore" })
-                .then(output => output.trim().split(/\s+/)[1] ?? "")
-                .catch(() => "");
-        return { ...key, fingerprint };
+        return (await file.read()) || "";
     } catch {
-        return null;
+        return "";
     } finally {
         file.close();
     }
 }
 
-/** Loads the public host keys sshd presents and the ports it listens on. */
+async function readServerHostKey(privateKeyPath: string): Promise<ServerHostKey | null> {
+    let key = parseHostPublicKey(await readPublicKeyFile(privateKeyPath + ".pub"));
+    // The .pub file is optional for sshd; derive the public key from the private one.
+    if (!key) {
+        key = await cockpit.spawn(["ssh-keygen", "-y", "-f", privateKeyPath], { superuser: "try", err: "ignore" })
+                .then(parseHostPublicKey)
+                .catch(() => null);
+    }
+    if (!key)
+        return null;
+    const keygenProcess = cockpit.spawn(["ssh-keygen", "-lf", "-"], { err: "ignore" });
+    keygenProcess.input(`${key.keyType} ${key.keyBlob}\n`);
+    const fingerprint = await keygenProcess
+            .then(output => output.trim().split(/\s+/)[1] ?? "")
+            .catch(() => "");
+    return { ...key, fingerprint };
+}
+
+/** Loads the public host keys sshd offers and the ports it listens on. */
 export function useServerHostKeys(): ServerHostKeys {
     const [hostKeys, setHostKeys] = useState<ServerHostKeys>({ keys: [], ports: [], fromSshdConfiguration: false, loading: true });
 
@@ -75,7 +88,7 @@ export function useServerHostKeys(): ServerHostKeys {
         (async () => {
             const settings = await readSshdHostKeySettings();
             const keys = (await Promise.all(settings.hostKeyPaths.map(readServerHostKey)))
-                    .filter((key): key is ServerHostKey => key !== null);
+                    .filter((key): key is ServerHostKey => key !== null && isHostKeyOffered(key.keyType, settings.hostKeyAlgorithms));
             if (!cancelled)
                 setHostKeys({ keys: sortHostKeys(keys), ports: settings.ports, fromSshdConfiguration: settings.fromSshdConfiguration, loading: false });
         })();

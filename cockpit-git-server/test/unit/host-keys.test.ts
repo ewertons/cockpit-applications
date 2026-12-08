@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
+    isHostKeyOffered,
     knownHostsLine,
     knownHostsPattern,
     parseHostPublicKey,
@@ -13,16 +14,41 @@ import {
 const ED25519_KEY = { keyType: "ssh-ed25519", keyBlob: "AAAAC3NzaC1lZDI1NTE5AAAAIExample" };
 
 describe("parseSshdHostKeySettings", () => {
-    test("collects host keys in order and unique ports", () => {
-        const output = "port 22\nport 2222\nport 22\nhostkey /etc/ssh/ssh_host_rsa_key\nhostkey /etc/ssh/ssh_host_ed25519_key\npermittty yes\n";
+    test("collects host keys in order, unique ports and host key algorithms", () => {
+        const output = "port 22\nport 2222\nport 22\nhostkey /etc/ssh/ssh_host_rsa_key\nhostkey /etc/ssh/ssh_host_ed25519_key\npermittty yes\nhostkeyalgorithms ssh-ed25519,rsa-sha2-512\n";
         assert.deepEqual(parseSshdHostKeySettings(output), {
             hostKeyPaths: ["/etc/ssh/ssh_host_rsa_key", "/etc/ssh/ssh_host_ed25519_key"],
             ports: [22, 2222],
+            hostKeyAlgorithms: ["ssh-ed25519", "rsa-sha2-512"],
         });
     });
 
+    test("keeps spaces in host key paths", () => {
+        assert.deepEqual(parseSshdHostKeySettings("hostkey /etc/ssh/host keys/server_ed25519\n").hostKeyPaths,
+                         ["/etc/ssh/host keys/server_ed25519"]);
+    });
+
+    test("prefers listen address ports over the port setting", () => {
+        const output = "port 22\nlistenaddress 0.0.0.0:2222\nlistenaddress [::]:2222 rdomain blue\nlistenaddress [fe80::1]:2200\n";
+        assert.deepEqual(parseSshdHostKeySettings(output).ports, [2222, 2200]);
+    });
+
     test("ignores invalid ports and empty values", () => {
-        assert.deepEqual(parseSshdHostKeySettings("port 0\nport 70000\nport abc\nhostkey\n"), { hostKeyPaths: [], ports: [] });
+        assert.deepEqual(parseSshdHostKeySettings("port 0\nport 70000\nport abc\nhostkey\n"), { hostKeyPaths: [], ports: [], hostKeyAlgorithms: [] });
+    });
+});
+
+describe("isHostKeyOffered", () => {
+    test("offers every key when algorithms are unknown", () => {
+        assert.equal(isHostKeyOffered("ssh-ed25519", []), true);
+    });
+
+    test("matches key types to allowed algorithms, including RSA SHA-2", () => {
+        const algorithms = ["rsa-sha2-512", "rsa-sha2-256"];
+        assert.equal(isHostKeyOffered("ssh-ed25519", algorithms), false);
+        assert.equal(isHostKeyOffered("ssh-rsa", algorithms), true);
+        assert.equal(isHostKeyOffered("ssh-rsa", ["ssh-ed25519"]), false);
+        assert.equal(isHostKeyOffered("ecdsa-sha2-nistp256", ["ecdsa-sha2-nistp256"]), true);
     });
 });
 

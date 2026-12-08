@@ -11,10 +11,12 @@ export const FALLBACK_HOST_KEY_PATHS = [
 /** Order in which key types are offered to clients; the first is preferred. */
 const KEY_TYPE_PREFERENCE = ["ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa"];
 
-/** Host key and listening ports from "sshd -T" output. */
+/** Host keys, listening ports and offered algorithms from "sshd -T" output. */
 export interface SshdHostKeySettings {
     hostKeyPaths: string[];
     ports: number[];
+    /** Effective HostKeyAlgorithms; empty when not reported. */
+    hostKeyAlgorithms: string[];
 }
 
 /** Public part of a server host key. */
@@ -23,27 +25,66 @@ export interface HostPublicKey {
     keyBlob: string;
 }
 
+function parsePort(value: string): number | null {
+    const port = Number(value);
+    return /^\d+$/.test(value) && port > 0 && port < 65536 ? port : null;
+}
+
+function addUnique(ports: number[], port: number | null) {
+    if (port !== null && !ports.includes(port))
+        ports.push(port);
+}
+
 /**
- * Extracts "hostkey" paths and "port" numbers from "sshd -T" output.
+ * Extracts host key paths, listening ports and host key algorithms from "sshd -T" output.
+ * Ports come from "listenaddress" endpoints, which sshd binds, falling back to "port".
  * @param output Output of "sshd -T".
- * @return Paths in configuration order and unique ports; empty lists when absent.
+ * @return Settings in configuration order; empty lists when absent.
  */
 export function parseSshdHostKeySettings(output: string): SshdHostKeySettings {
     const hostKeyPaths: string[] = [];
-    const ports: number[] = [];
+    const configuredPorts: number[] = [];
+    const listenPorts: number[] = [];
+    let hostKeyAlgorithms: string[] = [];
     for (const line of output.split("\n")) {
-        const [name, value] = line.trim().split(/\s+/);
-        if (!value)
+        const match = /^\s*(\S+)\s+(.*?)\s*$/.exec(line);
+        if (!match)
             continue;
-        if (name.toLowerCase() === "hostkey") {
+        const [, name, value] = match;
+        switch (name.toLowerCase()) {
+        case "hostkey":
             hostKeyPaths.push(value);
-        } else if (name.toLowerCase() === "port") {
-            const port = Number(value);
-            if (Number.isInteger(port) && port > 0 && port < 65536 && !ports.includes(port))
-                ports.push(port);
+            break;
+        case "port":
+            addUnique(configuredPorts, parsePort(value));
+            break;
+        case "listenaddress": {
+            // "<ipv4>:<port>" or "[<ipv6>]:<port>", optionally followed by " rdomain <name>".
+            const endpoint = /:(\d+)(?:\s|$)/.exec(value);
+            if (endpoint)
+                addUnique(listenPorts, parsePort(endpoint[1]));
+            break;
+        }
+        case "hostkeyalgorithms":
+            hostKeyAlgorithms = value.split(",").filter(Boolean);
+            break;
         }
     }
-    return { hostKeyPaths, ports };
+    return { hostKeyPaths, ports: listenPorts.length > 0 ? listenPorts : configuredPorts, hostKeyAlgorithms };
+}
+
+/**
+ * Tells whether sshd offers a host key of the given type.
+ * @param keyType Public key type, as in a ".pub" file.
+ * @param hostKeyAlgorithms Effective HostKeyAlgorithms; empty means unknown, so every key is offered.
+ * @return True when at least one allowed algorithm uses this key type.
+ */
+export function isHostKeyOffered(keyType: string, hostKeyAlgorithms: string[]): boolean {
+    if (hostKeyAlgorithms.length === 0)
+        return true;
+    if (keyType === "ssh-rsa")
+        return hostKeyAlgorithms.some(algorithm => ["ssh-rsa", "rsa-sha2-256", "rsa-sha2-512"].includes(algorithm));
+    return hostKeyAlgorithms.includes(keyType);
 }
 
 /**
