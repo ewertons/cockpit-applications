@@ -11,6 +11,7 @@ A [Cockpit](https://cockpit-project.org/) extension for managing bare Git reposi
 - **Read-only git daemon** — `git-daemon` serves exported repositories read-only (`--disable=receive-pack --forbid-override=receive-pack`, so a repository's `daemon.receivepack` cannot re-enable push; new repositories do not set it); push over SSH. Existing setups that allow push over `git://` are flagged with a one-click fix. Port 9418 is opened in ufw only when you confirm it on the Services page.
 - **Access control** — manage SSH public keys in `~git/.ssh/authorized_keys` with per-key `restrict`, `from=` and `expiry-time=` options, Gitolite auto-detection, and a check of the sshd settings applied to the `git` user
 - **Clone URLs** — display SSH and git:// clone URLs for each repo
+- **Server host keys** — `known_hosts` lines and SHA256 fingerprints for the keys sshd presents (paths and ports from `sshd -T`), so clients can pin the server without trusting the first connection; the preferred line also appears on each repository page and in the generated client setup instructions
 
 ## Requirements
 

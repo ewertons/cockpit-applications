@@ -31,6 +31,8 @@ import {
     validatePublicKey,
     validateRestrictions,
 } from './authorized-keys.js';
+import { DEFAULT_SSH_PORT, knownHostsLine } from './host-keys.js';
+import { ServerHostKeysCard, useServerHostKeys } from './server-host-keys.jsx';
 import { SshdHardeningCard } from './sshd-hardening.jsx';
 
 const _ = cockpit.gettext;
@@ -152,6 +154,8 @@ export const AccessPage = () => {
         file.watch(content => setHostname(content?.trim() || "localhost"));
         return file.close;
     }, []);
+
+    const hostKeys = useServerHostKeys();
 
     // Edit restrictions modal
     const [editedKey, setEditedKey] = useState<AuthorizedKeyLine | null>(null);
@@ -368,6 +372,7 @@ export const AccessPage = () => {
         return `${prefix}?${query}`;
     };
 
+    const preferredHostKey = hostKeys.keys[0];
     const setupInstructions = [
         "# Save the downloaded file to ~/.ssh/ and set permissions:",
         `mv ~/Downloads/${getKeyFilename()} ~/.ssh/`,
@@ -377,6 +382,14 @@ export const AccessPage = () => {
         `Host ${hostname}`,
         `    IdentityFile ~/.ssh/${getKeyFilename()}`,
         "    User git",
+        ...(hostKeys.ports.length > 0 && !hostKeys.ports.includes(DEFAULT_SSH_PORT) ? [`    Port ${hostKeys.ports[0]}`] : []),
+        ...(preferredHostKey
+            ? [
+                "",
+                "# Trust this server's host key:",
+                `echo '${knownHostsLine([hostname], hostKeys.ports, preferredHostKey)}' >> ~/.ssh/known_hosts`,
+            ]
+            : []),
     ].join("\n");
 
     if (loading) return <Spinner aria-label={_("Loading")} />;
@@ -551,6 +564,8 @@ export const AccessPage = () => {
                     </ModalFooter>
                 </Modal>
             )}
+
+            <ServerHostKeysCard hostname={hostname} hostKeys={hostKeys} />
 
             <SshdHardeningCard />
         </>

@@ -6,9 +6,12 @@ import { Spinner } from "@patternfly/react-core/dist/esm/components/Spinner/inde
 import { Label, LabelGroup } from "@patternfly/react-core/dist/esm/components/Label/index.js";
 import { DescriptionList, DescriptionListDescription, DescriptionListGroup, DescriptionListTerm } from "@patternfly/react-core/dist/esm/components/DescriptionList/index.js";
 import { Tabs, Tab, TabTitleText } from "@patternfly/react-core/dist/esm/components/Tabs/index.js";
+import { ClipboardCopy } from "@patternfly/react-core/dist/esm/components/ClipboardCopy/index.js";
 
 import cockpit from 'cockpit';
+import { knownHostsLine } from './host-keys.js';
 import { repoGit } from './repo-git.js';
+import { useServerHostKeys } from './server-host-keys.jsx';
 
 const _ = cockpit.gettext;
 const BASE_PATH = "/srv/git";
@@ -34,6 +37,9 @@ export const RepositoryDetail = ({ repoName }: RepositoryDetailProps) => {
         h.watch(content => setHostname(content?.trim() ?? "localhost"));
         return h.close;
     }, []);
+
+    const hostKeys = useServerHostKeys();
+    const preferredHostKey = hostKeys.keys[0];
 
     const loadData = useCallback(() => {
         setLoading(true);
@@ -112,6 +118,17 @@ export const RepositoryDetail = ({ repoName }: RepositoryDetailProps) => {
                                 <span className="clone-url">git://{hostname}/{repoName}</span>
                             </DescriptionListDescription>
                         </DescriptionListGroup>
+                        {preferredHostKey && (
+                            <DescriptionListGroup>
+                                <DescriptionListTerm>{_("SSH host key (known_hosts)")}</DescriptionListTerm>
+                                <DescriptionListDescription>
+                                    <ClipboardCopy isReadOnly isCode hoverTip={_("Copy known_hosts line")} clickTip={_("Copied")}>
+                                        {knownHostsLine([hostname], hostKeys.ports, preferredHostKey)}
+                                    </ClipboardCopy>
+                                    <span className="key-fingerprint">{preferredHostKey.fingerprint}</span>
+                                </DescriptionListDescription>
+                            </DescriptionListGroup>
+                        )}
                         {description && (
                             <DescriptionListGroup>
                                 <DescriptionListTerm>{_("Description")}</DescriptionListTerm>
